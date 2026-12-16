@@ -140,15 +140,27 @@ api.get('/companies/buses', authenticate, allow('COMPANY'), asyncHandler(async (
 }));
 api.patch('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id); const body = z.object({ name: text(100).optional(), isActive: z.boolean().optional() }).refine(v => Object.keys(v).length > 0).parse(req.body);
-  const [result] = await pool.execute<ResultSetHeader>('UPDATE buses SET name=COALESCE(?,name),is_active=COALESCE(?,is_active) WHERE id=? AND company_id=?', [body.name ?? null, body.isActive ?? null, id, req.user!.companyId]);
-  if (!result.affectedRows) throw new HttpError(404, 'Bus not found', 'NOT_FOUND'); res.json({ data: { id, ...body } });
+  const [owned] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+  if (!owned.length) throw new HttpError(404, 'Bus not found', 'NOT_FOUND');
+  await pool.execute('UPDATE buses SET name=COALESCE(?,name),is_active=COALESCE(?,is_active) WHERE id=? AND company_id=?', [body.name ?? null, body.isActive ?? null, id, req.user!.companyId]);
+  // MySQL reports zero affected rows when a valid update leaves values unchanged.
+  // Ownership was checked above, so this is still a successful update request.
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT id,company_id,plate_number,name,capacity,is_active FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+  res.json({ data: rows[0] });
 }));
 api.delete('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id);
-  const [trips] = await pool.execute<RowDataPacket[]>('SELECT id FROM trips WHERE bus_id=? LIMIT 1', [id]);
-  if (trips.length) throw new HttpError(409, 'Bus has trip history and cannot be deleted; deactivate it instead', 'BUS_IN_USE');
-  const [result] = await pool.execute<ResultSetHeader>('DELETE FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
-  if (!result.affectedRows) throw new HttpError(404, 'Bus not found', 'NOT_FOUND'); res.status(204).send();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [owned] = await connection.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=? FOR UPDATE', [id, req.user!.companyId]);
+    if (!owned.length) throw new HttpError(404, 'Bus not found', 'NOT_FOUND');
+    const [trips] = await connection.execute<RowDataPacket[]>('SELECT id FROM trips WHERE bus_id=? LIMIT 1', [id]);
+    if (trips.length) throw new HttpError(409, 'Bus has trip history and cannot be deleted; deactivate it instead', 'BUS_IN_USE');
+    await connection.execute('DELETE FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+    await connection.commit();
+    res.json({ data: { id, deleted: true } });
+  } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }));
 api.post('/companies/routes', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const body = z.object({ origin: text(), destination: text(), estimatedMinutes: z.number().int().positive().optional() }).refine(v => v.origin.toLowerCase() !== v.destination.toLowerCase(), 'Origin and destination must differ').parse(req.body);

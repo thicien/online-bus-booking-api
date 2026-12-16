@@ -133,7 +133,8 @@ Use the role-appropriate token to show:
 |---|---|
 | `200` | Successful read or update |
 | `201` | Account, bus, route, trip, or booking created |
-| `204` | Bus or route deleted successfully |
+| `200` | Bus deleted; response includes its ID and `deleted: true` |
+| `204` | Route deleted successfully |
 | `400` | Invalid body, query, path ID, or date |
 | `401` | Missing, invalid, or expired JWT |
 | `403` | Wrong role or unapproved company |

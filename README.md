@@ -71,7 +71,7 @@ Full parameter, authorization, response, and error documentation is available in
 
 ## HTTP response conventions
 
-Successful responses use `{ "data": ... }` (except `204 No Content`). Errors use `{ "error": { "code": "...", "message": "..." } }`. Validation errors return `400`; missing/invalid authentication returns `401`; insufficient role or ownership returns `403`/`404`; duplicate/conflicting operations return `409`. All SQL uses parameterized values, passwords use bcrypt hashes, and security headers and login rate limiting are enabled.
+Successful responses use `{ "data": ... }` (route deletion returns `204 No Content`). Errors use `{ "error": { "code": "...", "message": "..." } }`. Validation errors return `400`; missing/invalid authentication returns `401`; insufficient role or ownership returns `403`/`404`; duplicate/conflicting operations return `409`. All SQL uses parameterized values, passwords use bcrypt hashes, and security headers and login rate limiting are enabled.
 
 ## Database model
 
