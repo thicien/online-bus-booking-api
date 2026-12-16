@@ -1,0 +1,75 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Online Bus Ticket Booking API",
+    "version": "1.0.0",
+    "description": "Assessment backend. All trip times are ISO-8601 UTC. Currency is RWF. Payment completion is simulated and does not move real money."
+  },
+  "servers": [{ "url": "http://localhost:3000/api" }],
+  "components": {
+    "securitySchemes": { "bearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" } },
+    "parameters": {
+      "id": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "bookingId": { "name": "bookingId", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+    },
+    "schemas": {
+      "Success": { "type": "object", "properties": { "data": { "description": "Endpoint response payload" } } },
+      "Error": { "type": "object", "properties": { "error": { "type": "object", "properties": { "code": { "type": "string" }, "message": { "type": "string" } }, "required": ["code", "message"] } } },
+      "Credentials": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 10 } } },
+      "ClientRegistration": { "type": "object", "required": ["fullName", "email", "password"], "properties": { "fullName": { "type": "string" }, "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 10 } }, "example": { "fullName": "Alex Passenger", "email": "alex@example.com", "password": "ClientPass123!" } },
+      "CompanyRegistration": { "type": "object", "required": ["fullName", "email", "password", "companyName", "registrationNumber", "phone"], "properties": { "fullName": { "type": "string" }, "email": { "type": "string", "format": "email" }, "password": { "type": "string", "minLength": 10 }, "companyName": { "type": "string" }, "registrationNumber": { "type": "string" }, "phone": { "type": "string" } } },
+      "Login": { "type": "object", "required": ["email", "password"], "properties": { "email": { "type": "string", "format": "email" }, "password": { "type": "string" } } },
+      "BusCreate": { "type": "object", "required": ["plateNumber", "name", "capacity"], "properties": { "plateNumber": { "type": "string" }, "name": { "type": "string" }, "capacity": { "type": "integer", "minimum": 1, "maximum": 120 } }, "example": { "plateNumber": "RAB-DEMO-01", "name": "Demo Coach", "capacity": 24 } },
+      "RouteCreate": { "type": "object", "required": ["origin", "destination"], "properties": { "origin": { "type": "string" }, "destination": { "type": "string" }, "estimatedMinutes": { "type": "integer", "minimum": 1 } } },
+      "TripCreate": { "type": "object", "required": ["busId", "routeId", "departureAt", "arrivalAt", "fare"], "properties": { "busId": { "type": "integer" }, "routeId": { "type": "integer" }, "departureAt": { "type": "string", "format": "date-time" }, "arrivalAt": { "type": "string", "format": "date-time" }, "fare": { "type": "number", "minimum": 0 }, "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED"] } } },
+      "BookingCreate": { "type": "object", "required": ["tripId", "seatId"], "properties": { "tripId": { "type": "integer" }, "seatId": { "type": "integer" } } },
+      "PaymentCompletion": { "type": "object", "required": ["method"], "properties": { "method": { "type": "string", "enum": ["DEMO", "CASH", "MOBILE_MONEY", "CARD"] } } },
+      "TripUpdate": { "type": "object", "properties": { "fare": { "type": "number", "minimum": 0 }, "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "CANCELLED"] } } }
+    }
+  },
+  "tags": [
+    { "name": "Health" }, { "name": "Authentication" }, { "name": "Admin" },
+    { "name": "Company" }, { "name": "Trips" }, { "name": "Bookings" }, { "name": "Payments and tickets" }
+  ],
+  "paths": {
+    "/health": { "get": { "tags": ["Health"], "summary": "Check API and database", "responses": { "200": { "description": "Connected" }, "500": { "description": "Database unavailable" } } } },
+    "/auth/register": { "post": { "tags": ["Authentication"], "summary": "Register a client", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClientRegistration" } } } }, "responses": { "201": { "description": "Client created" }, "400": { "description": "Validation error" }, "409": { "description": "Email already exists" } } } },
+    "/auth/company-register": { "post": { "tags": ["Authentication"], "summary": "Register a company account (pending approval)", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CompanyRegistration" } } } }, "responses": { "201": { "description": "Company is pending admin approval" }, "400": { "description": "Validation error" }, "409": { "description": "Email or registration number already exists" } } } },
+    "/auth/login": { "post": { "tags": ["Authentication"], "summary": "Log in", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Login" } } } }, "responses": { "200": { "description": "JWT and user profile" }, "401": { "description": "Invalid credentials" }, "403": { "description": "Company is not approved" } } } },
+    "/auth/profile": {
+      "get": { "tags": ["Authentication"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Current profile" }, "401": { "description": "Missing or invalid token" } } },
+      "patch": { "tags": ["Authentication"], "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "fullName": { "type": "string" }, "companyName": { "type": "string" }, "phone": { "type": "string" } } } } } }, "responses": { "200": { "description": "Update own profile; company fields apply to company accounts" } } }
+    },
+    "/admin/dashboard": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Platform counts and collected demo revenue" }, "403": { "description": "Admin role required" } } } },
+    "/admin/companies": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List companies" } } } },
+    "/admin/companies/{id}/status": { "patch": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["status"], "properties": { "status": { "type": "string", "enum": ["APPROVED", "REJECTED", "SUSPENDED"] } } } } } }, "responses": { "200": { "description": "Company status updated" }, "403": { "description": "Admin role required" } } } },
+    "/admin/users": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List users" } } } },
+    "/admin/buses": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List buses across companies" } } } },
+    "/admin/routes": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List routes across companies" } } } },
+    "/admin/trips": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List trips across companies" } } } },
+    "/admin/bookings": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List all bookings" } } } },
+    "/admin/payments": { "get": { "tags": ["Admin"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List all payments" } } } },
+    "/companies/buses": {
+      "get": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List own buses" } } },
+      "post": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BusCreate" } } } }, "responses": { "201": { "description": "Create bus and seats" }, "403": { "description": "Company role required" } } }
+    },
+    "/companies/buses/{id}": { "patch": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Update own bus name or active state" } } }, "delete": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "204": { "description": "Bus deleted" }, "409": { "description": "Bus has trip history" } } } },
+    "/companies/routes": { "get": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List own routes" } } }, "post": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RouteCreate" }, "example": { "origin": "Kigali", "destination": "Huye", "estimatedMinutes": 180 } } } }, "responses": { "201": { "description": "Create route" } } } },
+    "/companies/routes/{id}": { "delete": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "204": { "description": "Route deleted" }, "409": { "description": "Route has trip history" } } } },
+    "/companies/trips": { "get": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "List own trips" } } }, "post": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TripCreate" }, "example": { "busId": 1, "routeId": 1, "departureAt": "2027-06-15T08:00:00Z", "arrivalAt": "2027-06-15T11:00:00Z", "fare": 5000, "status": "PUBLISHED" } } } }, "responses": { "201": { "description": "Create trip" }, "400": { "description": "Invalid trip data" } } } },
+    "/companies/trips/{id}": { "patch": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Change fare or status. Cancelling a trip cancels its bookings and releases seats." } } } },
+    "/companies/bookings": { "get": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Bookings for own trips" } } } },
+    "/companies/reports": { "get": { "tags": ["Company"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Company booking and revenue summary" } } } },
+    "/trips/search": { "get": { "tags": ["Trips"], "summary": "Search published trips", "parameters": [{ "name": "origin", "in": "query", "schema": { "type": "string" } }, { "name": "destination", "in": "query", "schema": { "type": "string" } }, { "name": "date", "in": "query", "schema": { "type": "string", "format": "date" } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "maximum": 100 } }], "responses": { "200": { "description": "Matching trips with available seat counts" } } } },
+    "/trips/{id}": { "get": { "tags": ["Trips"], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Published trip details" }, "404": { "description": "Trip not found" } } } },
+    "/trips/{id}/seats": { "get": { "tags": ["Trips"], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Seat map with AVAILABLE or TAKEN states" } } } },
+    "/bookings": { "post": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "summary": "Reserve a seat; payment starts pending", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BookingCreate" }, "example": { "tripId": 1, "seatId": 1 } } } }, "responses": { "201": { "description": "Pending booking and payment" }, "409": { "description": "Seat already allocated" } } } },
+    "/bookings/my-bookings": { "get": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Current client's bookings" } } } },
+    "/bookings/{id}": { "get": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Own booking; admins may view any booking" }, "404": { "description": "Booking not found or not owned" } } } },
+    "/bookings/{id}/cancel": { "patch": { "tags": ["Bookings"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Cancel own pending or confirmed booking; successful demo payment is marked refunded" }, "409": { "description": "Booking cannot be cancelled" } } } },
+    "/payments/{bookingId}/complete": { "post": { "tags": ["Payments and tickets"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/bookingId" }], "summary": "Simulate successful payment and issue a ticket", "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PaymentCompletion" }, "example": { "method": "DEMO" } } } }, "responses": { "200": { "description": "Confirmed booking and ticket number" }, "409": { "description": "Booking is not pending payment" } } } },
+    "/payments/{id}": { "get": { "tags": ["Payments and tickets"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Own payment; admins may view any payment" } } } },
+    "/tickets/{id}": { "get": { "tags": ["Payments and tickets"], "security": [{ "bearerAuth": [] }], "parameters": [{ "$ref": "#/components/parameters/id" }], "responses": { "200": { "description": "Own e-ticket; admins may view any ticket" } } }
+    }
+  }
+}
