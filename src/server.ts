@@ -76,7 +76,6 @@ api.patch('/auth/profile', authenticate, asyncHandler(async (req, res) => {
   res.json({ data: { ...rows[0], ...(req.user!.role === 'COMPANY' ? { companyName: body.companyName, phone: body.phone } : {}) } });
 }));
 
-// Administrator controls. Public registration can never create an ADMIN.
 api.get('/admin/companies', authenticate, allow('ADMIN'), asyncHandler(async (_req, res) => {
   const [rows] = await pool.query<RowDataPacket[]>('SELECT c.*,u.email,u.full_name FROM companies c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC');
   res.json({ data: rows });
@@ -122,7 +121,6 @@ api.get('/admin/dashboard', authenticate, allow('ADMIN'), asyncHandler(async (_r
   res.json({ data: { users, companies, bookings, revenue } });
 }));
 
-// Company-owned fleet and route management.
 api.post('/companies/buses', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const body = z.object({ plateNumber: text(32), name: text(100), capacity: z.number().int().min(1).max(120) }).parse(req.body);
   const connection = await pool.getConnection();
@@ -143,8 +141,7 @@ api.patch('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(a
   const [owned] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
   if (!owned.length) throw new HttpError(404, 'Bus not found', 'NOT_FOUND');
   await pool.execute('UPDATE buses SET name=COALESCE(?,name),is_active=COALESCE(?,is_active) WHERE id=? AND company_id=?', [body.name ?? null, body.isActive ?? null, id, req.user!.companyId]);
-  // MySQL reports zero affected rows when a valid update leaves values unchanged.
-  // Ownership was checked above, so this is still a successful update request.
+
   const [rows] = await pool.execute<RowDataPacket[]>('SELECT id,company_id,plate_number,name,capacity,is_active FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
   res.json({ data: rows[0] });
 }));
@@ -215,7 +212,6 @@ api.get('/companies/reports', authenticate, allow('COMPANY'), asyncHandler(async
     FROM trips t LEFT JOIN bookings b ON b.trip_id=t.id LEFT JOIN payments p ON p.booking_id=b.id WHERE t.company_id=?`, [req.user!.companyId]); res.json({ data: summary });
 }));
 
-// Public trip search and seat map.
 api.get('/trips/search', asyncHandler(async (req, res) => {
   const query = z.object({ origin: text().optional(), destination: text().optional(), date: z.string().date().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
   const conditions = ["t.status='PUBLISHED'", "c.status='APPROVED'", 't.departure_at > NOW()']; const params: unknown[] = [];
@@ -241,7 +237,6 @@ api.get('/trips/:id/seats', asyncHandler(async (req, res) => {
   if (!rows.length) throw new HttpError(404, 'Published trip not found', 'NOT_FOUND'); res.json({ data: rows });
 }));
 
-// Booking, simulated payment completion and ticket issuance.
 api.post('/bookings', authenticate, allow('CLIENT'), asyncHandler(async (req, res) => {
   const body = z.object({ tripId: z.number().int().positive(), seatId: z.number().int().positive() }).parse(req.body);
   const connection = await pool.getConnection();
@@ -259,10 +254,12 @@ api.post('/bookings', authenticate, allow('CLIENT'), asyncHandler(async (req, re
     await connection.commit(); res.status(201).json({ data: { id: booking.insertId, reference: ref, status: 'PENDING_PAYMENT', amount: trip.fare, currency: trip.currency, paymentId: payment.insertId } });
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }));
+
 api.get('/bookings/my-bookings', authenticate, allow('CLIENT'), asyncHandler(async (req, res) => {
   const [rows] = await pool.execute<RowDataPacket[]>(`SELECT b.id,b.booking_reference,b.status,b.amount,b.currency,b.created_at,t.departure_at,r.origin,r.destination,s.seat_number,c.name AS company_name
     FROM bookings b JOIN trips t ON t.id=b.trip_id JOIN routes r ON r.id=t.route_id JOIN seats s ON s.id=b.seat_id JOIN companies c ON c.id=t.company_id WHERE b.client_id=? ORDER BY b.created_at DESC`, [req.user!.id]); res.json({ data: rows });
 }));
+
 api.get('/bookings/:id', authenticate, asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id); const owner = req.user!.role === 'ADMIN' ? '' : 'AND b.client_id=?'; const params = req.user!.role === 'ADMIN' ? [id] : [id, req.user!.id];
   const [rows] = await pool.execute<RowDataPacket[]>(`SELECT b.*,t.departure_at,r.origin,r.destination,s.seat_number,c.name AS company_name,p.status AS payment_status,k.id AS ticket_id,k.ticket_number
@@ -270,6 +267,7 @@ api.get('/bookings/:id', authenticate, asyncHandler(async (req, res) => {
     LEFT JOIN payments p ON p.booking_id=b.id LEFT JOIN tickets k ON k.booking_id=b.id WHERE b.id=? ${owner}`, params);
   failIfMissing(rows[0], 'Booking'); res.json({ data: rows[0] });
 }));
+
 api.patch('/bookings/:id/cancel', authenticate, allow('CLIENT'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id); const connection = await pool.getConnection();
   try {
