@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type Request } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
@@ -12,8 +12,10 @@ import { pool } from './db';
 import { config } from './config';
 import { allow, authenticate } from './auth';
 import { asyncHandler, errorHandler, HttpError } from './errors';
+import { initDatabaseWithRetry } from './init-db';
 
 const app = express();
+app.set('trust proxy', 1);
 const openApi = require('../docs/openapi.json');
 app.use(helmet());
 app.use(cors());
@@ -26,10 +28,35 @@ const idParam = z.coerce.number().int().positive();
 const text = (max = 120) => z.string().trim().min(1).max(max);
 const issueToken = (id: number, role: string) => jwt.sign({ role }, config.JWT_SECRET, { subject: String(id), expiresIn: config.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] });
 const failIfMissing = (row: unknown, label = 'Record') => { if (!row) throw new HttpError(404, `${label} not found`, 'NOT_FOUND'); };
+const requireCompanyId = (req: Request): number => {
+  const user = req.user;
 
-api.get('/health', asyncHandler(async (_req, res) => {
+  if (!user || user.role !== 'COMPANY' || user.companyId === undefined) {
+    throw new HttpError(403, 'A valid company account is required', 'COMPANY_REQUIRED');
+  }
+
+  return user.companyId;
+};
+
+// API health check: does not require a database connection.
+api.get('/health', (_req, res) => {
+  res.status(200).json({
+    data: {
+      status: 'ok',
+      database: 'not_connected'
+    }
+  });
+});
+
+// Optional database health check.
+api.get('/health/db', asyncHandler(async (_req, res) => {
   await pool.query('SELECT 1');
-  res.json({ data: { status: 'ok', database: 'connected' } });
+  res.json({
+    data: {
+      status: 'ok',
+      database: 'connected'
+    }
+  });
 }));
 
 api.post('/auth/register', asyncHandler(async (req, res) => {
@@ -71,7 +98,7 @@ api.get('/auth/profile', authenticate, asyncHandler(async (req, res) => {
 api.patch('/auth/profile', authenticate, asyncHandler(async (req, res) => {
   const body = z.object({ fullName: text(120).optional(), companyName: text(160).optional(), phone: text(40).optional() }).refine(v => Object.keys(v).length > 0).parse(req.body);
   await pool.execute('UPDATE users SET full_name=COALESCE(?,full_name) WHERE id=?', [body.fullName ?? null, req.user!.id]);
-  if (req.user!.role === 'COMPANY') await pool.execute('UPDATE companies SET name=COALESCE(?,name),phone=COALESCE(?,phone) WHERE id=?', [body.companyName ?? null, body.phone ?? null, req.user!.companyId]);
+  if (req.user!.role === 'COMPANY') await pool.execute('UPDATE companies SET name=COALESCE(?,name),phone=COALESCE(?,phone) WHERE id=?', [body.companyName ?? null, body.phone ?? null, requireCompanyId(req)]);
   const [rows] = await pool.execute<RowDataPacket[]>('SELECT id,full_name,email,role FROM users WHERE id=?', [req.user!.id]);
   res.json({ data: { ...rows[0], ...(req.user!.role === 'COMPANY' ? { companyName: body.companyName, phone: body.phone } : {}) } });
 }));
@@ -126,7 +153,7 @@ api.post('/companies/buses', authenticate, allow('COMPANY'), asyncHandler(async 
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [bus] = await connection.execute<ResultSetHeader>('INSERT INTO buses (company_id,plate_number,name,capacity) VALUES (?,?,?,?)', [req.user!.companyId, body.plateNumber, body.name, body.capacity]);
+    const [bus] = await connection.execute<ResultSetHeader>('INSERT INTO buses (company_id,plate_number,name,capacity) VALUES (?,?,?,?)', [requireCompanyId(req), body.plateNumber, body.name, body.capacity]);
     const seats = Array.from({ length: body.capacity }, (_, i) => [bus.insertId, `S${String(i + 1).padStart(2, '0')}`]);
     await connection.query('INSERT INTO seats (bus_id,seat_number) VALUES ?', [seats]);
     await connection.commit();
@@ -134,15 +161,15 @@ api.post('/companies/buses', authenticate, allow('COMPANY'), asyncHandler(async 
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }));
 api.get('/companies/buses', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute<RowDataPacket[]>('SELECT * FROM buses WHERE company_id=? ORDER BY id DESC', [req.user!.companyId]); res.json({ data: rows });
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT * FROM buses WHERE company_id=? ORDER BY id DESC', [requireCompanyId(req)]); res.json({ data: rows });
 }));
 api.patch('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id); const body = z.object({ name: text(100).optional(), isActive: z.boolean().optional() }).refine(v => Object.keys(v).length > 0).parse(req.body);
-  const [owned] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+  const [owned] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=?', [id, requireCompanyId(req)]);
   if (!owned.length) throw new HttpError(404, 'Bus not found', 'NOT_FOUND');
-  await pool.execute('UPDATE buses SET name=COALESCE(?,name),is_active=COALESCE(?,is_active) WHERE id=? AND company_id=?', [body.name ?? null, body.isActive ?? null, id, req.user!.companyId]);
+  await pool.execute('UPDATE buses SET name=COALESCE(?,name),is_active=COALESCE(?,is_active) WHERE id=? AND company_id=?', [body.name ?? null, body.isActive ?? null, id, requireCompanyId(req)]);
 
-  const [rows] = await pool.execute<RowDataPacket[]>('SELECT id,company_id,plate_number,name,capacity,is_active FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT id,company_id,plate_number,name,capacity,is_active FROM buses WHERE id=? AND company_id=?', [id, requireCompanyId(req)]);
   res.json({ data: rows[0] });
 }));
 api.delete('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
@@ -150,71 +177,71 @@ api.delete('/companies/buses/:id', authenticate, allow('COMPANY'), asyncHandler(
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [owned] = await connection.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=? FOR UPDATE', [id, req.user!.companyId]);
+    const [owned] = await connection.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=? FOR UPDATE', [id, requireCompanyId(req)]);
     if (!owned.length) throw new HttpError(404, 'Bus not found', 'NOT_FOUND');
     const [trips] = await connection.execute<RowDataPacket[]>('SELECT id FROM trips WHERE bus_id=? LIMIT 1', [id]);
     if (trips.length) throw new HttpError(409, 'Bus has trip history and cannot be deleted; deactivate it instead', 'BUS_IN_USE');
-    await connection.execute('DELETE FROM buses WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+    await connection.execute('DELETE FROM buses WHERE id=? AND company_id=?', [id, requireCompanyId(req)]);
     await connection.commit();
     res.json({ data: { id, deleted: true } });
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }));
 api.post('/companies/routes', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const body = z.object({ origin: text(), destination: text(), estimatedMinutes: z.number().int().positive().optional() }).refine(v => v.origin.toLowerCase() !== v.destination.toLowerCase(), 'Origin and destination must differ').parse(req.body);
-  const [result] = await pool.execute<ResultSetHeader>('INSERT INTO routes (company_id,origin,destination,estimated_minutes) VALUES (?,?,?,?)', [req.user!.companyId, body.origin, body.destination, body.estimatedMinutes ?? null]);
+  const [result] = await pool.execute<ResultSetHeader>('INSERT INTO routes (company_id,origin,destination,estimated_minutes) VALUES (?,?,?,?)', [requireCompanyId(req), body.origin, body.destination, body.estimatedMinutes ?? null]);
   res.status(201).json({ data: { id: result.insertId, ...body } });
 }));
 api.get('/companies/routes', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute<RowDataPacket[]>('SELECT * FROM routes WHERE company_id=? ORDER BY id DESC', [req.user!.companyId]); res.json({ data: rows });
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT * FROM routes WHERE company_id=? ORDER BY id DESC', [requireCompanyId(req)]); res.json({ data: rows });
 }));
 api.delete('/companies/routes/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id);
   const [used] = await pool.execute<RowDataPacket[]>('SELECT id FROM trips WHERE route_id=? LIMIT 1', [id]);
   if (used.length) throw new HttpError(409, 'Route has trip history and cannot be deleted', 'ROUTE_IN_USE');
-  const [result] = await pool.execute<ResultSetHeader>('DELETE FROM routes WHERE id=? AND company_id=?', [id, req.user!.companyId]);
+  const [result] = await pool.execute<ResultSetHeader>('DELETE FROM routes WHERE id=? AND company_id=?', [id, requireCompanyId(req)]);
   if (!result.affectedRows) throw new HttpError(404, 'Route not found or already used by a trip', 'NOT_FOUND'); res.status(204).send();
 }));
 
 api.post('/companies/trips', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const body = z.object({ busId: z.number().int().positive(), routeId: z.number().int().positive(), departureAt: z.string().datetime(), arrivalAt: z.string().datetime(), fare: z.number().nonnegative(), status: z.enum(['DRAFT','PUBLISHED']).default('DRAFT') }).parse(req.body);
   if (new Date(body.arrivalAt) <= new Date(body.departureAt)) throw new HttpError(400, 'Arrival must be after departure', 'INVALID_TRIP_TIME');
-  const [[bus]] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=? AND is_active=TRUE', [body.busId, req.user!.companyId]);
-  const [[route]] = await pool.execute<RowDataPacket[]>('SELECT id FROM routes WHERE id=? AND company_id=?', [body.routeId, req.user!.companyId]);
+  const [[bus]] = await pool.execute<RowDataPacket[]>('SELECT id FROM buses WHERE id=? AND company_id=? AND is_active=TRUE', [body.busId, requireCompanyId(req)]);
+  const [[route]] = await pool.execute<RowDataPacket[]>('SELECT id FROM routes WHERE id=? AND company_id=?', [body.routeId, requireCompanyId(req)]);
   failIfMissing(bus, 'Owned active bus'); failIfMissing(route, 'Owned route');
-  const [result] = await pool.execute<ResultSetHeader>('INSERT INTO trips (company_id,bus_id,route_id,departure_at,arrival_at,fare,status) VALUES (?,?,?,?,?,?,?)', [req.user!.companyId, body.busId, body.routeId, body.departureAt.slice(0,19).replace('T',' '), body.arrivalAt.slice(0,19).replace('T',' '), body.fare, body.status]);
+  const [result] = await pool.execute<ResultSetHeader>('INSERT INTO trips (company_id,bus_id,route_id,departure_at,arrival_at,fare,status) VALUES (?,?,?,?,?,?,?)', [requireCompanyId(req), body.busId, body.routeId, body.departureAt.slice(0,19).replace('T',' '), body.arrivalAt.slice(0,19).replace('T',' '), body.fare, body.status]);
   res.status(201).json({ data: { id: result.insertId, ...body, currency: 'RWF' } });
 }));
 api.get('/companies/trips', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
-  const [rows] = await pool.execute<RowDataPacket[]>('SELECT t.*,r.origin,r.destination,b.plate_number,b.name AS bus_name FROM trips t JOIN routes r ON r.id=t.route_id JOIN buses b ON b.id=t.bus_id WHERE t.company_id=? ORDER BY departure_at DESC', [req.user!.companyId]); res.json({ data: rows });
+  const [rows] = await pool.execute<RowDataPacket[]>('SELECT t.*,r.origin,r.destination,b.plate_number,b.name AS bus_name FROM trips t JOIN routes r ON r.id=t.route_id JOIN buses b ON b.id=t.bus_id WHERE t.company_id=? ORDER BY departure_at DESC', [requireCompanyId(req)]); res.json({ data: rows });
 }));
 api.patch('/companies/trips/:id', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const id = idParam.parse(req.params.id); const body = z.object({ fare: z.number().nonnegative().optional(), status: z.enum(['DRAFT','PUBLISHED','CANCELLED']).optional() }).refine(v => Object.keys(v).length > 0).parse(req.body);
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [owned] = await connection.execute<RowDataPacket[]>('SELECT id FROM trips WHERE id=? AND company_id=? FOR UPDATE', [id, req.user!.companyId]);
+    const [owned] = await connection.execute<RowDataPacket[]>('SELECT id FROM trips WHERE id=? AND company_id=? FOR UPDATE', [id, requireCompanyId(req)]);
     failIfMissing(owned[0], 'Trip');
     if (body.status === 'CANCELLED') {
       await connection.execute("UPDATE bookings SET status='CANCELLED' WHERE trip_id=? AND status IN ('PENDING_PAYMENT','CONFIRMED')", [id]);
       await connection.execute("UPDATE payments SET status='REFUNDED' WHERE booking_id IN (SELECT id FROM bookings WHERE trip_id=?) AND status='SUCCEEDED'", [id]);
       await connection.execute('DELETE FROM seat_allocations WHERE trip_id=?', [id]);
     }
-    await connection.execute('UPDATE trips SET fare=COALESCE(?,fare),status=COALESCE(?,status) WHERE id=? AND company_id=?', [body.fare ?? null, body.status ?? null, id, req.user!.companyId]);
+    await connection.execute('UPDATE trips SET fare=COALESCE(?,fare),status=COALESCE(?,status) WHERE id=? AND company_id=?', [body.fare ?? null, body.status ?? null, id, requireCompanyId(req)]);
     await connection.commit(); res.json({ data: { id, ...body } });
   } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
 }));
 api.get('/companies/bookings', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const [rows] = await pool.execute<RowDataPacket[]>(`SELECT b.id,b.booking_reference,b.status,b.amount,b.currency,b.created_at,u.email AS client_email,t.id AS trip_id,s.seat_number
-    FROM bookings b JOIN users u ON u.id=b.client_id JOIN trips t ON t.id=b.trip_id JOIN seats s ON s.id=b.seat_id WHERE t.company_id=? ORDER BY b.created_at DESC`, [req.user!.companyId]); res.json({ data: rows });
+    FROM bookings b JOIN users u ON u.id=b.client_id JOIN trips t ON t.id=b.trip_id JOIN seats s ON s.id=b.seat_id WHERE t.company_id=? ORDER BY b.created_at DESC`, [requireCompanyId(req)]); res.json({ data: rows });
 }));
 api.get('/companies/reports', authenticate, allow('COMPANY'), asyncHandler(async (req, res) => {
   const [[summary]] = await pool.execute<RowDataPacket[]>(`SELECT COUNT(b.id) AS bookings,SUM(b.status='CONFIRMED') AS confirmed,COALESCE(SUM(CASE WHEN p.status='SUCCEEDED' THEN p.amount ELSE 0 END),0) AS revenue
-    FROM trips t LEFT JOIN bookings b ON b.trip_id=t.id LEFT JOIN payments p ON p.booking_id=b.id WHERE t.company_id=?`, [req.user!.companyId]); res.json({ data: summary });
+    FROM trips t LEFT JOIN bookings b ON b.trip_id=t.id LEFT JOIN payments p ON p.booking_id=b.id WHERE t.company_id=?`, [requireCompanyId(req)]); res.json({ data: summary });
 }));
 
 api.get('/trips/search', asyncHandler(async (req, res) => {
   const query = z.object({ origin: text().optional(), destination: text().optional(), date: z.string().date().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
-  const conditions = ["t.status='PUBLISHED'", "c.status='APPROVED'", 't.departure_at > NOW()']; const params: unknown[] = [];
+  const conditions = ["t.status='PUBLISHED'", "c.status='APPROVED'", 't.departure_at > NOW()']; const params: (string | number)[] = [];
   if (query.origin) { conditions.push('LOWER(r.origin)=LOWER(?)'); params.push(query.origin); }
   if (query.destination) { conditions.push('LOWER(r.destination)=LOWER(?)'); params.push(query.destination); }
   if (query.date) { conditions.push('DATE(t.departure_at)=?'); params.push(query.date); }
@@ -313,8 +340,12 @@ api.get('/tickets/:id', authenticate, asyncHandler(async (req, res) => {
 app.use((_req, res) => res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found' } }));
 app.use(errorHandler);
 
-async function start() {
-  await pool.query('SELECT 1');
-  app.listen(config.PORT, () => console.log(`Bus booking API listening on port ${config.PORT}`));
+function start() {
+  app.listen(config.PORT, '0.0.0.0', () => {
+    console.log(`Bus booking API listening on port ${config.PORT}`);
+    console.log('Database connection will be checked when required by an endpoint.');
+    void initDatabaseWithRetry();
+  });
 }
-start().catch((error) => { console.error('Could not start API or connect to MySQL', error); process.exit(1); });
+
+start();

@@ -11,6 +11,7 @@ export const pool = mysql.createPool({
   connectionLimit: 10,
   timezone: 'Z',
   decimalNumbers: true,
+  ssl: config.DB_SSL ? { rejectUnauthorized: false } : undefined,
   allowPublicKeyRetrieval:
     config.NODE_ENV !== 'production' &&
     ['localhost', '127.0.0.1'].includes(config.DB_HOST.toLowerCase()),

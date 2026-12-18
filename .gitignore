@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 npm-debug.log*
+
+bus_booking_backup.sql
