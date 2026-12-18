@@ -1,17 +1,25 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+function nonEmpty(value: string | number | undefined): string | number | undefined {
+  if (value === undefined) return undefined;
+  const str = String(value).trim();
+  return str.length > 0 ? str : undefined;
+}
+
 function parseMysqlUrl(rawUrl: string | undefined) {
   if (!rawUrl) return {};
   try {
     const parsed = new URL(rawUrl);
     if (!parsed.protocol.startsWith('mysql')) return {};
+    const sslParam = parsed.searchParams.get('ssl') ?? parsed.searchParams.get('ssl-mode');
     return {
       host: parsed.hostname || undefined,
       port: parsed.port ? Number(parsed.port) : undefined,
       user: parsed.username ? decodeURIComponent(parsed.username) : undefined,
       password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
       database: parsed.pathname.replace(/^\//, '') || undefined,
+      ssl: sslParam ? ['true', '1', 'required', 'verify_ca', 'verify_identity'].includes(sslParam.toLowerCase()) : undefined,
     };
   } catch {
     return {};
@@ -22,11 +30,13 @@ const urlDb = parseMysqlUrl(process.env.MYSQL_URL ?? process.env.DATABASE_URL);
 
 const mergedEnv = {
   ...process.env,
-  DB_HOST: process.env.DB_HOST ?? process.env.MYSQLHOST ?? urlDb.host,
-  DB_PORT: process.env.DB_PORT ?? process.env.MYSQLPORT ?? urlDb.port,
-  DB_USER: process.env.DB_USER ?? process.env.MYSQLUSER ?? urlDb.user,
+  PORT: nonEmpty(process.env.PORT),
+  DB_HOST: nonEmpty(process.env.DB_HOST) ?? nonEmpty(process.env.MYSQLHOST) ?? urlDb.host,
+  DB_PORT: nonEmpty(process.env.DB_PORT) ?? nonEmpty(process.env.MYSQLPORT) ?? urlDb.port,
+  DB_USER: nonEmpty(process.env.DB_USER) ?? nonEmpty(process.env.MYSQLUSER) ?? urlDb.user,
   DB_PASSWORD: process.env.DB_PASSWORD ?? process.env.MYSQLPASSWORD ?? urlDb.password,
-  DB_NAME: process.env.DB_NAME ?? process.env.MYSQLDATABASE ?? urlDb.database,
+  DB_NAME: nonEmpty(process.env.DB_NAME) ?? nonEmpty(process.env.MYSQLDATABASE) ?? urlDb.database,
+  DB_SSL: nonEmpty(process.env.DB_SSL) ?? (urlDb.ssl !== undefined ? String(urlDb.ssl) : undefined),
 };
 
 const configSchema = z.object({

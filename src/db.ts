@@ -9,10 +9,10 @@ export const pool = mysql.createPool({
   database: config.DB_NAME,
   waitForConnections: true,
   connectionLimit: 10,
+  connectTimeout: 10000,
+  enableKeepAlive: true,
   timezone: 'Z',
   decimalNumbers: true,
   ssl: config.DB_SSL ? { rejectUnauthorized: false } : undefined,
-  allowPublicKeyRetrieval:
-    config.NODE_ENV !== 'production' &&
-    ['localhost', '127.0.0.1'].includes(config.DB_HOST.toLowerCase()),
+  allowPublicKeyRetrieval: !config.DB_SSL,
 });
