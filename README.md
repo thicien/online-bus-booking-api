@@ -4,6 +4,9 @@
 **Module:** API Development (`ITLAD701`)  
 **Assessment Type:** Practical Project (50 Marks)  
 **Tech Stack:** Node.js 20+, TypeScript, Express, MySQL 8, Zod, JWT, Swagger/OpenAPI  
+**Live API Base URL:** https://online-bus-booking-api-v423.onrender.com/api  
+**Live Swagger Docs:** https://online-bus-booking-api-v423.onrender.com/api/docs  
+**Live Health Check:** https://online-bus-booking-api-v423.onrender.com/api/health  
 
 A production-ready, role-based RESTful backend API for online bus ticket booking, fleet/schedule management, seat reservation, simulated payment processing, and e-ticket issuance.
 
@@ -405,6 +408,13 @@ Response:
 ---
 
 ## 6. Local Setup & Railway Deployment (Task 7)
+
+### Live Deployment (Render)
+- **Root Welcome:** https://online-bus-booking-api-v423.onrender.com/
+- **API Base URL:** https://online-bus-booking-api-v423.onrender.com/api
+- **Swagger UI:** https://online-bus-booking-api-v423.onrender.com/api/docs
+- **Health Check:** https://online-bus-booking-api-v423.onrender.com/api/health
+- **Database Health Check:** https://online-bus-booking-api-v423.onrender.com/api/health/db
 
 ### Prerequisites
 - Node.js 20+ and npm
