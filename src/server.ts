@@ -22,6 +22,17 @@ app.use(cors());
 app.use(express.json({ limit: '100kb' }));
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApi));
+
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Online Bus Booking API is running!',
+    version: '1.0.0',
+    documentation: '/api/docs',
+    health: '/api/health'
+  });
+});
+
 const api = express.Router();
 app.use('/api', api);
 const idParam = z.coerce.number().int().positive();
