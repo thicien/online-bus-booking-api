@@ -16,3 +16,4 @@ export const pool = mysql.createPool({
   ssl: config.DB_SSL ? { rejectUnauthorized: false } : undefined,
   allowPublicKeyRetrieval: !config.DB_SSL,
 });
+
